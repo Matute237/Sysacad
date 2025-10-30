@@ -13,3 +13,4 @@ python-docx==1.2.0
 docxcompose==1.4.0
 Flask-Hashids==1.0.3
 marshmallow-sqlalchemy==1.0.0
+gunicorn>=22.0

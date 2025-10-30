@@ -1,15 +1,35 @@
+name: sysacad   # <--- agrega esto
+
 services:
-    estructura:
-        image: flask-sysacad:v1.0.0
-        networks:
-          - mired
-        ports:
-          - 5000:5000
-        environment:
-          - FLASK_CONTEXT=${FLASK_CONTEXT}
-          - SQLALCHEMY_TRACK_MODIFICATIONS=${SQLALCHEMY_TRACK_MODIFICATIONS}  
-          - SQLALCHEMY_RECORD_QUERIES=${SQLALCHEMY_RECORD_QUERIES}
-          - PROD_DATABASE_URI=${PROD_DATABASE_URI}
-networks:
-    mired:
-        external: true
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: sysacad_web:dev             
+    container_name: sysacad_web
+    ports:
+      - "5000:5000"
+    env_file:
+      - ../.env
+    volumes:
+      - ../:/app
+    depends_on:
+      - db
+    command: python app.py
+    restart: always
+
+  db:
+    image: postgres:16
+    container_name: sysacad_db
+    environment:
+      POSTGRES_USER: sysacad
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: sysacad
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: always
+
+volumes:
+  pgdata:

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite
+.env
+.venv
+dist/
+build/
+.git
+.idea
+.vscode
+.coverage
+htmlcov/
