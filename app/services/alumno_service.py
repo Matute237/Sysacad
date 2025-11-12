@@ -8,6 +8,8 @@ from flask import current_app
 from docxtpl import DocxTemplate
 import jinja2
 from datetime import date
+import pdfkit
+from flask import render_template
 
 from app import db
 from app.models.alumno import Alumno
@@ -44,7 +46,7 @@ class AlumnoService:
         # Campos editables (evitamos sobrescribir relaciones sin querer)
         existente.nombre = alumno.nombre
         existente.apellido = alumno.apellido
-        existente.nrodocumento = alumno.nrodocumento
+        existente.nro_documento = alumno.nro_documento
         existente.tipo_documento = alumno.tipo_documento
         existente.fecha_nacimiento = alumno.fecha_nacimiento
         existente.sexo = alumno.sexo
@@ -54,10 +56,11 @@ class AlumnoService:
         db.session.commit()
         return existente
 
+
     @staticmethod
     def borrar_por_id(id: int) -> bool:
-        return AlumnoRepository.borrar_por_id(id)
-
+        alumno = AlumnoRepository.borrar_por_id(id)
+        return alumno is not None
     # ---------- Certificado DOCX ----------
     @staticmethod
     def generar_certificado_alumno_regular_docx(alumno_id: int) -> Optional[Tuple[BytesIO, str]]:
@@ -116,41 +119,92 @@ class AlumnoService:
             or getattr(alumno, "tipo_documento", "")  # FIX: si es string plano, úsalo
             or ""
         )
-
     @staticmethod
     def _contexto_certificado(alumno: Alumno) -> dict:
-        """
-        Devuelve sólo strings/valores simples para evitar sorpresas de ORM en Jinja.
-        """
         esp = getattr(alumno, "especialidad", None)
         fac = getattr(esp, "facultad", None) if esp else None
         uni = getattr(fac, "universidad", None) if fac else None
 
-        # Validaciones mínimas por si faltan relaciones (puede ajustarse a tu modelo)
         esp_nombre = getattr(esp, "nombre", "")
         fac_nombre = getattr(fac, "nombre", "")
         uni_nombre = getattr(uni, "nombre", "")
 
-        # FIX: calcular valores que la plantilla podría requerir a nivel top
-        tipo_doc_val = AlumnoService._tipo_doc_sigla_safe(alumno)
+        tipo_doc_sigla = (
+            getattr(getattr(alumno, "tipo_documento", None), "sigla", None)
+            or getattr(alumno, "tipo_documento_sigla", "")
+            or ""
+        )
+
         nro_doc_val = str(getattr(alumno, "nro_documento", "") or "")
 
         return {
             "alumno": {
                 "apellido": alumno.apellido or "",
                 "nombre": alumno.nombre or "",
-                "tipo_doc_sigla": tipo_doc_val,
-                "tipo_documento": tipo_doc_val,          # FIX: también disponible dentro de alumno
-                "nro_documento": nro_doc_val,
+                "tipo_documento": {"sigla": tipo_doc_sigla},
+                "nrodocumento": nro_doc_val,
                 "nro_legajo": str(alumno.nro_legajo or ""),
+                # ✅ Nueva línea
+                "fecha_ingreso": alumno.fecha_ingreso.strftime("%d/%m/%Y") if alumno.fecha_ingreso else "",
             },
-            # FIX: claves a nivel top por compatibilidad con plantillas viejas
-            "tipo_documento": tipo_doc_val,
-            "nro_documento": nro_doc_val,
-
             "especialidad": {"nombre": esp_nombre},
             "facultad": {"nombre": fac_nombre},
             "universidad": {"nombre": uni_nombre},
-            "ciudad": "SAN RAFAEL, MENDOZA",
             "fecha": AlumnoService._fecha_larga_es(date.today()),
         }
+
+    @staticmethod
+    def generar_certificado_alumno_regular_pdf(alumno_id: int):
+        alumno = AlumnoRepository.buscar_por_id(alumno_id)
+        if not alumno:
+            return None
+
+        ctx = AlumnoService._contexto_certificado(alumno)
+        html_string = render_template("certificado/certificado_pdf.html", **ctx)
+
+        # Ruta al ejecutable wkhtmltopdf
+        config = pdfkit.configuration(wkhtmltopdf=r"C:\Program Files\wkhtmltopdf\bin\wkhtmltopdf.exe")
+        pdf_bytes = pdfkit.from_string(html_string, False, configuration=config)
+
+        buffer = BytesIO(pdf_bytes)
+        filename = f"certificado_{ctx['alumno']['nro_legajo']}.pdf"
+        return buffer, filename
+
+
+    @staticmethod
+    def serializar_alumno(alumno) -> dict:
+        return {
+            "nro_legajo": alumno.nro_legajo,
+            "apellido": alumno.apellido,
+            "nombre": alumno.nombre,
+            "tipo_documento": getattr(alumno.tipo_documento, "sigla", alumno.tipo_documento),
+            "nro_documento": alumno.nro_documento,
+            "facultad": getattr(alumno.facultad, "nombre", ""),
+            "especialidad": getattr(alumno.especialidad, "nombre", ""),
+            "pais": getattr(alumno.pais, "nombre", ""),
+            "fecha_ingreso": alumno.fecha_ingreso.strftime("%d/%m/%Y"),
+        }
+
+    @staticmethod
+    def generar_ficha_alumno_pdf(alumno_id: int):
+        alumno = AlumnoRepository.buscar_por_id(alumno_id)
+        if not alumno:
+            return None
+
+        # ✅ usar el mismo contexto que el certificado
+        ctx = AlumnoService._contexto_certificado(alumno)
+
+        html = render_template(
+            "fichaalumno/ficha_alumno.html",
+            **ctx  # ✅ importante: descomponer el diccionario para pasar todas las claves
+        )
+
+        config = pdfkit.configuration(
+            wkhtmltopdf=r"C:\Program Files\wkhtmltopdf\bin\wkhtmltopdf.exe"
+        )
+        options = {"encoding": "UTF-8", "quiet": ""}
+
+        pdf_bytes = pdfkit.from_string(html, False, configuration=config, options=options)
+        buffer = BytesIO(pdf_bytes)
+        filename = f"ficha_alumno_{ctx['alumno']['nro_legajo']}.pdf"
+        return buffer, filename
